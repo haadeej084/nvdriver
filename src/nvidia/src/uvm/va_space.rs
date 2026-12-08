@@ -710,6 +710,17 @@ fn can_address(environment: &Environment, gpu: &GpuProperties, address: u64, siz
     end < first || address >= outer
 }
 
+/// A 57-bit channel window must sit in one canonical half. `mmu_v3::va_indices_4k`
+/// keeps bit 56 alone, so `1 << 56` and `0xff00_0000_0000_0000` select the same
+/// PTE. External maps already refuse that hole. Other VA widths keep the numeric
+/// `max_channel_va` check only.
+fn channel_window_canonical(va_bits: u8, base: u64, end: u64) -> bool {
+    if va_bits != 57 {
+        return true;
+    }
+    end < (1u64 << 56) || (base >= 0xff00_0000_0000_0000 && end >= base)
+}
+
 impl<const R: usize, const C: usize> VaSpace<R, C> {
     /// nvidia_rs: see `KernelFile::external_object`.
     /// One UVM map call maps the same RM memory on every GPU it names, so all GPUs' entries agree; if two GPUs'
@@ -1973,7 +1984,9 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
         let mut created = [false; MAX_CHANNEL_RESOURCES];
         if result == status::OK && count > 0 {
             let end = base + length - 1;
-            if end >= gpu.max_channel_va {
+            // The numeric limit stays `1 << 57`. The hole under that limit is not
+            // a distinct address: it selects the upper-canonical PTE.
+            if end >= gpu.max_channel_va || !channel_window_canonical(gpu.va_bits, base, end) {
                 result = status::OUT_OF_RANGE;
             }
             // create_va_ranges.
