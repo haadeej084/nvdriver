@@ -152,8 +152,10 @@ impl GpuProperties {
     /// Maxwell (`0x110`/`0x120`) supports neither, and Volta (`0x140` GV100, `0x150`
     /// GV11B Xavier, or unknown `0`) keeps the 49-bit window. Blackwell2 (`0x1b0`,
     /// GB202 and the other GB20x dies) uses the 57-bit MMU already in
-    /// `mmu::Architecture::Blackwell` and `mmu_v3::NUM_VA_BITS`. `can_address` admits
-    /// the lower canonical half (`end < 1 << 56`) only when `va_bits == 57`.
+    /// `mmu::Architecture::Blackwell` and `mmu_v3::NUM_VA_BITS`. Stock
+    /// `uvm_hal_blackwell_arch_init_properties` (580.178.04) sets `max_channel_va`
+    /// to `1 << 57`. `can_address` still admits the lower canonical half
+    /// (`end < 1 << 56`) when `va_bits == 57`.
     pub const fn for_arch(id: u8, uuid: [u8; 16], arch: u32) -> Self {
         let mut props = Self::volta(id, uuid);
         match arch {
@@ -168,7 +170,7 @@ impl GpuProperties {
             0x140 | 0x150 => {}
             0x1b0 => {
                 props.va_bits = 57;
-                props.max_channel_va = 1 << 56;
+                props.max_channel_va = 1 << 57;
             }
             _ => {}
         }

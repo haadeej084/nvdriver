@@ -4178,7 +4178,7 @@ fn gv11b_dma_bits_and_volta_properties() {
 fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
     let gb202 = GpuProperties::for_arch(0, UUID_A, 0x1b0);
     assert_eq!(gb202.va_bits, 57);
-    assert_eq!(gb202.max_channel_va, 1 << 56);
+    assert_eq!(gb202.max_channel_va, 1 << 57);
     assert!(gb202.scoped_atomics_supported);
     assert!(gb202.replayable_faults_supported);
     let ampere = GpuProperties::for_arch(0, UUID_A, 0x170);
