@@ -167,6 +167,18 @@ impl Backend for Mock {
     fn external_map_table_full(&mut self, gpu: u8) {
         self.log.push(format!("external map table full gpu={gpu}"));
     }
+    fn external_alloc_bounds(
+        &mut self,
+        _token: u64,
+        _memory: &RmUserObject,
+        _length: u64,
+        _offset: u64,
+    ) -> Result<NvStatus, Unavailable> {
+        if let Some(("external_alloc_bounds", result)) = self.fail {
+            return Ok(result);
+        }
+        Ok(status::OK)
+    }
     fn map_external(
         &mut self,
         token: u64,
@@ -4290,6 +4302,58 @@ fn blackwell2_sked_refuses_512m_and_256g_pages() {
             "map_sked 101 7f8dfac00000 1000",
             "map_sked 101 10000 10000",
             "map_sked 101 200000 200000",
+        ]
+    );
+}
+
+/// A replacement in the 57-bit upper half must keep the old mapping when the
+/// new object is rejected. Addressability is not that check.
+#[test]
+fn blackwell2_replacement_keeps_the_map_when_bounds_fail() {
+    let (mut file, mut mock) = (
+        TestFile::open(),
+        Mock {
+            arch: 0x1b0,
+            implementation: 2,
+            ..Mock::default()
+        },
+    );
+    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_INITIALIZE, &[]).0, 0);
+    assert_eq!(register_gpu(&mut file, &mut mock, &UUID_A).0, 0);
+    assert_eq!(register_va_space(&mut file, &mut mock, &UUID_A), 0);
+    let base = 0xff00_0000_0000_0000u64;
+    let attrs = [attributes(&UUID_A, [0; 5])];
+    assert_eq!(
+        range(
+            &mut file,
+            &mut mock,
+            ioctl::UVM_CREATE_EXTERNAL_RANGE,
+            base,
+            0x1000
+        ),
+        0
+    );
+    assert_eq!(map(&mut file, &mut mock, base, 0x1000, &attrs, 1), 0);
+    assert_eq!(mock.mapped(0x101), vec![(base, base + 0x1000)]);
+    mock.taken();
+    mock.fail = Some(("external_alloc_bounds", status::INVALID_ARGUMENT));
+    assert_eq!(
+        map(&mut file, &mut mock, base, 0x1000, &attrs, 1),
+        status::INVALID_ARGUMENT.0
+    );
+    assert_eq!(mock.mapped(0x101), vec![(base, base + 0x1000)]);
+    assert!(
+        mock.log.iter().all(|line| !line.starts_with("unmap_external")),
+        "{:?}",
+        mock.log
+    );
+    mock.fail = None;
+    assert_eq!(map(&mut file, &mut mock, base, 0x1000, &attrs, 1), 0);
+    assert_eq!(
+        mock.taken(),
+        [
+            "unmap_external 101 ff00000000000000 1000",
+            "map_external 101 5c000052 ff00000000000000 1000 0 0",
         ]
     );
 }

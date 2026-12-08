@@ -825,6 +825,31 @@ pub struct ExternalMapDiagnostic {
     mapped_bytes: u64,
 }
 
+/// Ownership and backing bounds for one external allocation. `map_external` and the
+/// preflight before an overlapping map is removed both use this, so a rejected
+/// object cannot drop the mapping that already covers the VA.
+fn external_object_bounds(
+    memory: &RmUserObject,
+    length: u64,
+    offset: u64,
+) -> Result<(bool, u32, u64, u64, u8), NvStatus> {
+    let st = unsafe {
+        rmapi_node::uvm_may_use_rm_object(memory.control_fd, memory.client, memory.object)
+    };
+    if st != status::OK {
+        return Err(st);
+    }
+    let Some((is_video, mem_gpu_id, token_or_vram, size, obj_pte_kind)) =
+        (unsafe { rmapi_node::lookup_memory(memory.client, memory.object) })
+    else {
+        return Err(status::INVALID_ARGUMENT);
+    };
+    if offset.checked_add(length).is_none_or(|end| end > size) {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    Ok((is_video, mem_gpu_id, token_or_vram, size, obj_pte_kind))
+}
+
 /// Kernel UVM backend bridging `va_space::KernelFile` to the 5-level GV100 sysmem page tree
 /// and the RM API node.
 #[derive(Default)]
@@ -939,6 +964,19 @@ impl Backend for KernelUvmBackend {
         };
     }
 
+    fn external_alloc_bounds(
+        &mut self,
+        _gpu_va_space: u64,
+        memory: &RmUserObject,
+        length: u64,
+        offset: u64,
+    ) -> Result<NvStatus, Unavailable> {
+        Ok(match external_object_bounds(memory, length, offset) {
+            Ok(_) => status::OK,
+            Err(st) => st,
+        })
+    }
+
     fn map_external(
         &mut self,
         gpu_va_space: u64,
@@ -948,20 +986,11 @@ impl Backend for KernelUvmBackend {
         offset: u64,
         attributes: &MappingAttributes,
     ) -> Result<NvStatus, Unavailable> {
-        let st = unsafe {
-            rmapi_node::uvm_may_use_rm_object(memory.control_fd, memory.client, memory.object)
-        };
-        if st != status::OK {
-            return Ok(st);
-        }
-        let Some((is_video, mem_gpu_id, token_or_vram, size, obj_pte_kind)) =
-            (unsafe { rmapi_node::lookup_memory(memory.client, memory.object) })
-        else {
-            return Ok(status::INVALID_ARGUMENT);
-        };
-        if offset.checked_add(length).is_none_or(|end| end > size) {
-            return Ok(status::INVALID_ARGUMENT);
-        }
+        let (is_video, mem_gpu_id, token_or_vram, _size, obj_pte_kind) =
+            match external_object_bounds(memory, length, offset) {
+                Ok(info) => info,
+                Err(st) => return Ok(st),
+            };
         let Some(tree) = find_tree_mut(gpu_va_space) else {
             return Ok(status::INVALID_STATE);
         };

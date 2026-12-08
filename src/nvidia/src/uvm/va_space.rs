@@ -315,8 +315,20 @@ pub trait Backend {
     fn keep_gpu_va_space(&mut self, gpu_va_space: u64) -> Result<(), Unavailable>;
     /// The external map request needs a free bookkeeping slot on this GPU.
     fn external_map_table_full(&mut self, _gpu: u8) {}
-    /// `uvm_map_external_allocation_on_gpu` after its two address checks and the removal
-    /// of overlapping mappings: `DupMemory`, placement and size checks,
+    /// Object ownership and backing bounds, before an overlapping external mapping
+    /// is removed. The default accepts. The kernel backend rejects an unauthorized
+    /// object and a range that runs past the allocation.
+    fn external_alloc_bounds(
+        &mut self,
+        _gpu_va_space: u64,
+        _memory: &RmUserObject,
+        _length: u64,
+        _offset: u64,
+    ) -> Result<NvStatus, Unavailable> {
+        Ok(status::OK)
+    }
+    /// `uvm_map_external_allocation_on_gpu` after its address checks, the bounds
+    /// preflight, and the removal of overlapping mappings: placement,
     /// `GetExternalAllocPtes`, page-table writes and the TLB invalidate.
     fn map_external(
         &mut self,
@@ -1515,6 +1527,15 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
             }
             if !can_address(environment, &gpu, base, length) {
                 result = status::OUT_OF_RANGE;
+                break;
+            }
+            // A rejected object or a range past the allocation must not drop the
+            // mapping that already covers this VA. Addressability alone does not
+            // check either. The 57-bit window reaches this path; the old 49-bit
+            // window returned OUT_OF_RANGE first.
+            let bounds = backend.external_alloc_bounds(token, &memory, length, offset)?;
+            if bounds != status::OK {
+                result = bounds;
                 break;
             }
             // uvm_unmap_external_in_range: unmap or split any existing mappings of this GPU
