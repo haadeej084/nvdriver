@@ -10,6 +10,7 @@
 use super::channel_stop;
 use super::gpu_ops::Unavailable;
 use super::ioctl::{self, put32, put64, MappingAttributes};
+use super::mmu_v3::NUM_VA_BITS;
 use super::status;
 use super::va_space::*;
 use nv_rs_abi::NvStatus;
@@ -4171,14 +4172,14 @@ fn gv11b_dma_bits_and_volta_properties() {
     assert!(props.replayable_faults_supported);
 }
 
-/// GB202 (`NV2080_CTRL_MC_ARCH_INFO` architecture `0x1b0`) is registered through
-/// `GpuProperties::for_arch`. The 57-bit MMU is what `can_address` and channel
-/// registration consult. Ampere stays on the Volta window.
+/// GB202 (`NV2080_CTRL_MC_ARCH_INFO` architecture `0x1b0`, implementation 2)
+/// reports `mmu_v3::NUM_VA_BITS` and the Blackwell channel limit
+/// `1 << NUM_VA_BITS`. Ampere stays on the Volta window.
 #[test]
 fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
     let gb202 = GpuProperties::for_arch_impl(0, UUID_A, 0x1b0, 2);
-    assert_eq!(gb202.va_bits, 57);
-    assert_eq!(gb202.max_channel_va, 1 << 57);
+    assert_eq!(u32::from(gb202.va_bits), NUM_VA_BITS);
+    assert_eq!(gb202.max_channel_va, 1u64 << NUM_VA_BITS);
     assert_eq!(
         gb202.page_sizes,
         0x1000 | 0x1_0000 | 0x20_0000 | 0x2000_0000 | 0x40_0000_0000
@@ -4193,6 +4194,45 @@ fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
     assert_eq!(ampere.va_bits, 49);
     assert_eq!(ampere.max_channel_va, 1 << 40);
     assert_eq!(ampere.page_sizes, 0x1000 | 0x1_0000 | 0x20_0000);
+}
+
+/// 57-bit `can_address` on arch `0x1b0`: the lower half ends at `1 << 56`, and
+/// the upper canonical half starts at `0xff00_0000_0000_0000`.
+#[test]
+fn blackwell2_can_address_follows_the_57_bit_halves() {
+    let (mut file, mut mock) = (
+        TestFile::open(),
+        Mock {
+            arch: 0x1b0,
+            ..Mock::default()
+        },
+    );
+    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_INITIALIZE, &[]).0, 0);
+    assert_eq!(register_gpu(&mut file, &mut mock, &UUID_A).0, 0);
+    assert_eq!(register_va_space(&mut file, &mut mock, &UUID_A), 0);
+    let default = [attributes(&UUID_A, [0; 5])];
+    for (base, expected) in [
+        ((1u64 << 56) - 0x1000, 0u32),
+        (1u64 << 56, status::OUT_OF_RANGE.0),
+        (0xff00_0000_0000_0000, 0),
+    ] {
+        assert_eq!(
+            range(
+                &mut file,
+                &mut mock,
+                ioctl::UVM_CREATE_EXTERNAL_RANGE,
+                base,
+                0x1000
+            ),
+            0,
+            "{base:x} create"
+        );
+        assert_eq!(
+            map(&mut file, &mut mock, base, 0x1000, &default, 1),
+            expected,
+            "{base:x}"
+        );
+    }
 }
 
 /// nvidia_rs dma-buf export by GPU address: an external mapping remembers the RM memory object behind it.
