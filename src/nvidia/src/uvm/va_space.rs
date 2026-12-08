@@ -149,8 +149,11 @@ impl GpuProperties {
 
     /// Architecture-aware UVM parent-GPU properties (`uvm_maxwell.c`, `uvm_pascal.c`,
     /// `uvm_volta.c`): Pascal (`0x130`) supports replayable faults without scoped atomics,
-    /// Maxwell (`0x110`/`0x120`) supports neither, and Volta+ (`0x140` GV100, `0x150`
-    /// GV11B Xavier, or unknown `0`) supports both.
+    /// Maxwell (`0x110`/`0x120`) supports neither, and Volta (`0x140` GV100, `0x150`
+    /// GV11B Xavier, or unknown `0`) keeps the 49-bit window. Blackwell2 (`0x1b0`,
+    /// GB202 and the other GB20x dies) uses the 57-bit MMU already in
+    /// `mmu::Architecture::Blackwell` and `mmu_v3::NUM_VA_BITS`. `can_address` admits
+    /// the lower canonical half (`end < 1 << 56`) only when `va_bits == 57`.
     pub const fn for_arch(id: u8, uuid: [u8; 16], arch: u32) -> Self {
         let mut props = Self::volta(id, uuid);
         match arch {
@@ -163,6 +166,10 @@ impl GpuProperties {
                 props.replayable_faults_supported = true;
             }
             0x140 | 0x150 => {}
+            0x1b0 => {
+                props.va_bits = 57;
+                props.max_channel_va = 1 << 56;
+            }
             _ => {}
         }
         props

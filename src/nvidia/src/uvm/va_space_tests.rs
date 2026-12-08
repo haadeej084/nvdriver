@@ -4171,6 +4171,21 @@ fn gv11b_dma_bits_and_volta_properties() {
     assert!(props.replayable_faults_supported);
 }
 
+/// GB202 (`NV2080_CTRL_MC_ARCH_INFO` architecture `0x1b0`) is registered through
+/// `GpuProperties::for_arch`. The 57-bit MMU is what `can_address` and channel
+/// registration consult. Ampere stays on the Volta window.
+#[test]
+fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
+    let gb202 = GpuProperties::for_arch(0, UUID_A, 0x1b0);
+    assert_eq!(gb202.va_bits, 57);
+    assert_eq!(gb202.max_channel_va, 1 << 56);
+    assert!(gb202.scoped_atomics_supported);
+    assert!(gb202.replayable_faults_supported);
+    let ampere = GpuProperties::for_arch(0, UUID_A, 0x170);
+    assert_eq!(ampere.va_bits, 49);
+    assert_eq!(ampere.max_channel_va, 1 << 40);
+}
+
 /// nvidia_rs dma-buf export by GPU address: an external mapping remembers the RM memory object behind it.
 #[test]
 fn external_object_finds_the_rm_memory_of_a_mapped_range() {
