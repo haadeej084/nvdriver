@@ -1538,6 +1538,13 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
                 result = bounds;
                 break;
             }
+            // Video and system memory reject an offset that is not a multiple of
+            // 4 KiB. That used to run after the unmap below. Base and length
+            // already failed above. Refuse here so the old mapping stays.
+            if !offset.is_multiple_of(PAGE_SIZE_4K) {
+                result = status::INVALID_ARGUMENT;
+                break;
+            }
             // uvm_unmap_external_in_range: unmap or split any existing mappings of this GPU
             // overlapping [base, end] (matches `uvm_ext_gpu_map_split` in `uvm_map_external.c`).
             let split_status = self.unmap_external_in_range(backend, gpu.id, token, base, end)?;
