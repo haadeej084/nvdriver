@@ -849,7 +849,13 @@ impl Backend for KernelUvmBackend {
             return Ok(Err(NvStatus(0x12))); // NV_ERR_GPU_UUID_NOT_FOUND
         };
         let arch = unsafe { rmapi_node::gpu_arch_of_minor(minor) };
-        Ok(Ok(GpuProperties::for_arch(minor, *uuid, arch)))
+        let implementation = unsafe { rmapi_node::gpu_impl_of_minor(minor) };
+        Ok(Ok(GpuProperties::for_arch_impl(
+            minor,
+            *uuid,
+            arch,
+            implementation,
+        )))
     }
 
     fn release_gpu(&mut self, _gpu: u8) -> Result<(), Unavailable> {

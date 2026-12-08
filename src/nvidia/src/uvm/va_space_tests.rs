@@ -4176,14 +4176,23 @@ fn gv11b_dma_bits_and_volta_properties() {
 /// registration consult. Ampere stays on the Volta window.
 #[test]
 fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
-    let gb202 = GpuProperties::for_arch(0, UUID_A, 0x1b0);
+    let gb202 = GpuProperties::for_arch_impl(0, UUID_A, 0x1b0, 2);
     assert_eq!(gb202.va_bits, 57);
     assert_eq!(gb202.max_channel_va, 1 << 57);
+    assert_eq!(
+        gb202.page_sizes,
+        0x1000 | 0x1_0000 | 0x20_0000 | 0x2000_0000 | 0x40_0000_0000
+    );
     assert!(gb202.scoped_atomics_supported);
     assert!(gb202.replayable_faults_supported);
+    let gb20b = GpuProperties::for_arch_impl(0, UUID_A, 0x1b0, 0xb);
+    assert_eq!(gb20b.va_bits, 57);
+    assert_eq!(gb20b.max_channel_va, 1 << 57);
+    assert_eq!(gb20b.page_sizes, 0x1000 | 0x1_0000 | 0x20_0000);
     let ampere = GpuProperties::for_arch(0, UUID_A, 0x170);
     assert_eq!(ampere.va_bits, 49);
     assert_eq!(ampere.max_channel_va, 1 << 40);
+    assert_eq!(ampere.page_sizes, 0x1000 | 0x1_0000 | 0x20_0000);
 }
 
 /// nvidia_rs dma-buf export by GPU address: an external mapping remembers the RM memory object behind it.

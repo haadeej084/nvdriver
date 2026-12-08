@@ -155,8 +155,16 @@ impl GpuProperties {
     /// `mmu::Architecture::Blackwell` and `mmu_v3::NUM_VA_BITS`. Stock
     /// `uvm_hal_blackwell_arch_init_properties` (580.178.04) sets `max_channel_va`
     /// to `1 << 57`. `can_address` still admits the lower canonical half
-    /// (`end < 1 << 56`) when `va_bits == 57`.
+    /// (`end < 1 << 56`) when `va_bits == 57`. `uvm_hal_mmu_mode_blackwell`
+    /// reports 4K, 64K, 2M, 512M and 256G pages. Implementation `0xb` (GB20B)
+    /// keeps the integrated set, 4K, 64K and 2M.
     pub const fn for_arch(id: u8, uuid: [u8; 16], arch: u32) -> Self {
+        Self::for_arch_impl(id, uuid, arch, 0)
+    }
+
+    /// Same as [`Self::for_arch`], with the `PMC_BOOT_0` implementation nibble.
+    /// `0` is the discrete Blackwell page-size set. GB20B is `0xb`.
+    pub const fn for_arch_impl(id: u8, uuid: [u8; 16], arch: u32, implementation: u32) -> Self {
         let mut props = Self::volta(id, uuid);
         match arch {
             0x110 | 0x120 => {
@@ -171,6 +179,10 @@ impl GpuProperties {
             0x1b0 => {
                 props.va_bits = 57;
                 props.max_channel_va = 1 << 57;
+                // `page_sizes_blackwell` versus `page_sizes_blackwell_integrated`.
+                if implementation != 0xb {
+                    props.page_sizes = 0x1000 | 0x1_0000 | 0x20_0000 | 0x2000_0000 | 0x40_0000_0000;
+                }
             }
             _ => {}
         }
