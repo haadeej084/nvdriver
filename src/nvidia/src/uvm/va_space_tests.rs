@@ -40,6 +40,8 @@ struct Mock {
     channels: Vec<(u32, Option<u32>, Vec<ChannelResource>)>,
     /// Optional `NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_*` override (0 = Volta default).
     arch: u32,
+    /// `PMC_BOOT_0` implementation for `GpuProperties::for_arch_impl`. `0` matches `for_arch`.
+    implementation: u32,
     /// Fault injection for `stop_channel`: the answers GSP-RM gives STOP_CHANNEL and the
     /// EVICT_CTX after it (`Err(errno)`: no answer), sent through
     /// `channel_stop::gsp_stop_channel` as for a graphics channel with a subdevice. `None`:
@@ -99,7 +101,12 @@ impl Backend for Mock {
                 self.known.len() - 1
             }
         };
-        Ok(Ok(GpuProperties::for_arch(id as u8, *uuid, self.arch)))
+        Ok(Ok(GpuProperties::for_arch_impl(
+            id as u8,
+            *uuid,
+            self.arch,
+            self.implementation,
+        )))
     }
     fn release_gpu(&mut self, gpu: u8) -> Result<(), Unavailable> {
         self.log.push(format!("release_gpu {gpu}"));
@@ -4180,10 +4187,8 @@ fn blackwell2_uvm_va_matches_the_57_bit_mmu() {
     let gb202 = GpuProperties::for_arch_impl(0, UUID_A, 0x1b0, 2);
     assert_eq!(u32::from(gb202.va_bits), NUM_VA_BITS);
     assert_eq!(gb202.max_channel_va, 1u64 << NUM_VA_BITS);
-    assert_eq!(
-        gb202.page_sizes,
-        0x1000 | 0x1_0000 | 0x20_0000 | 0x2000_0000 | 0x40_0000_0000
-    );
+    // 512M and 256G stay out: this mask admits SKED, and the kernel maps that as 4 KiB PTEs.
+    assert_eq!(gb202.page_sizes, 0x1000 | 0x1_0000 | 0x20_0000);
     assert!(gb202.scoped_atomics_supported);
     assert!(gb202.replayable_faults_supported);
     let gb20b = GpuProperties::for_arch_impl(0, UUID_A, 0x1b0, 0xb);
@@ -4233,6 +4238,60 @@ fn blackwell2_can_address_follows_the_57_bit_halves() {
             "{base:x}"
         );
     }
+}
+
+/// GB202 implementation 2 must not admit a 512 MiB or 256 GiB SKED range.
+/// Those lengths used to match `page_sizes` and then became one 4 KiB PTE per page.
+#[test]
+fn blackwell2_sked_refuses_512m_and_256g_pages() {
+    let (mut file, mut mock) = (
+        TestFile::open(),
+        Mock {
+            arch: 0x1b0,
+            implementation: 2,
+            ..Mock::default()
+        },
+    );
+    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_INITIALIZE, &[]).0, 0);
+    assert_eq!(register_gpu(&mut file, &mut mock, &UUID_A).0, 0);
+    assert_eq!(register_va_space(&mut file, &mut mock, &UUID_A), 0);
+    mock.taken();
+    let sked = |file: &mut TestFile, mock: &mut Mock, base: u64, length: u64| {
+        call(
+            file,
+            mock,
+            ioctl::UVM_MAP_DYNAMIC_PARALLELISM_REGION,
+            &[
+                (0, &base.to_le_bytes()),
+                (8, &length.to_le_bytes()),
+                (0x10, &UUID_A),
+            ],
+        )
+        .0
+    };
+    for (base, length) in [(0x2000_0000u64, 0x2000_0000u64), (0x40_0000_0000, 0x40_0000_0000)] {
+        assert_eq!(
+            sked(&mut file, &mut mock, base, length),
+            status::INVALID_ADDRESS.0,
+            "{base:x} {length:x}"
+        );
+    }
+    assert!(
+        mock.log.iter().all(|line| !line.starts_with("map_sked")),
+        "{:?}",
+        mock.log
+    );
+    assert_eq!(sked(&mut file, &mut mock, 0x7f8d_fac0_0000, 0x1000), 0);
+    assert_eq!(sked(&mut file, &mut mock, 0x1_0000, 0x1_0000), 0);
+    assert_eq!(sked(&mut file, &mut mock, 0x20_0000, 0x20_0000), 0);
+    assert_eq!(
+        mock.taken(),
+        [
+            "map_sked 101 7f8dfac00000 1000",
+            "map_sked 101 10000 10000",
+            "map_sked 101 200000 200000",
+        ]
+    );
 }
 
 /// nvidia_rs dma-buf export by GPU address: an external mapping remembers the RM memory object behind it.

@@ -155,15 +155,21 @@ impl GpuProperties {
     /// `mmu::Architecture::Blackwell` and `mmu_v3::NUM_VA_BITS`. Stock
     /// `uvm_hal_blackwell_arch_init_properties` (580.178.04) sets `max_channel_va`
     /// to `1 << 57`. `can_address` still admits the lower canonical half
-    /// (`end < 1 << 56`) when `va_bits == 57`. `uvm_hal_mmu_mode_blackwell`
-    /// reports 4K, 64K, 2M, 512M and 256G pages. Implementation `0xb` (GB20B)
-    /// keeps the integrated set, 4K, 64K and 2M.
+    /// (`end < 1 << 56`) when `va_bits == 57`. `page_sizes` is what
+    /// `map_sked_reflected` admits. Stock `page_sizes_blackwell` also lists
+    /// 512M and 256G, but the kernel writes one 4 KiB SKED PTE per page while
+    /// `nv_rs_uvm_ioctl` holds the RM node lock and `nv_rs_uvm_lock`. A 256 GiB
+    /// length is 67,108,864 iterations, so those two sizes stay out of the
+    /// discrete mask until one large SKED PTE exists. The MMU walker in
+    /// `mmu.rs` still lists them. Implementation `0xb` (GB20B) keeps the
+    /// integrated set, 4K, 64K and 2M, which is also the discrete set here.
     pub const fn for_arch(id: u8, uuid: [u8; 16], arch: u32) -> Self {
         Self::for_arch_impl(id, uuid, arch, 0)
     }
 
     /// Same as [`Self::for_arch`], with the `PMC_BOOT_0` implementation nibble.
-    /// `0` is the discrete Blackwell page-size set. GB20B is `0xb`.
+    /// GB20B is `0xb`. Discrete Blackwell2, including GB202 implementation 2,
+    /// does not add 512M or 256G to `page_sizes`.
     pub const fn for_arch_impl(id: u8, uuid: [u8; 16], arch: u32, implementation: u32) -> Self {
         let mut props = Self::volta(id, uuid);
         match arch {
@@ -179,9 +185,10 @@ impl GpuProperties {
             0x1b0 => {
                 props.va_bits = 57;
                 props.max_channel_va = 1 << 57;
-                // `page_sizes_blackwell` versus `page_sizes_blackwell_integrated`.
+                // Discrete dies share the integrated sizes. 512M and 256G would
+                // pass the SKED gate and then loop as 4 KiB PTEs under both locks.
                 if implementation != 0xb {
-                    props.page_sizes = 0x1000 | 0x1_0000 | 0x20_0000 | 0x2000_0000 | 0x40_0000_0000;
+                    props.page_sizes = 0x1000 | 0x1_0000 | 0x20_0000;
                 }
             }
             _ => {}
